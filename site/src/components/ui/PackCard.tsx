@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useState, useEffect, useCallback } from "react";
+import type { Session } from "@supabase/supabase-js";
 import type { PackMeta } from "@/lib/types";
+import { createSupabaseBrowserClient } from "@/lib/supabase";
 import { AudioPlayer } from "./AudioPlayer";
 import { StarIcon, VerifiedIcon, CommunityIcon } from "@/components/icons";
 
@@ -51,6 +54,99 @@ function DateDisplay({ pack }: { pack: PackMeta }) {
   const { short, tooltip } = formatDate(raw);
   return (
     <span title={`${isUpdated ? "Updated" : "Added"} ${tooltip}`}>{short}</span>
+  );
+}
+
+function UpvoteButton({ pack }: { pack: PackMeta }) {
+  const [upvoteCount, setUpvoteCount] = useState(pack.upvotes ?? 0);
+  const [hasVoted, setHasVoted] = useState<boolean | null>(null); // null = loading
+  const [voting, setVoting] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+
+  useEffect(() => {
+    const supabase = createSupabaseBrowserClient();
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      if (!data.session) {
+        setHasVoted(false);
+        return;
+      }
+      supabase
+        .from("votes")
+        .select("pack_name")
+        .eq("pack_name", pack.name)
+        .eq("user_id", data.session.user.id)
+        .maybeSingle()
+        .then(({ data: vote }) => setHasVoted(!!vote));
+    });
+  }, [pack.name]);
+
+  const handleVote = useCallback(
+    async (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const supabase = createSupabaseBrowserClient();
+
+      if (!session) {
+        await supabase.auth.signInWithOAuth({
+          provider: "github",
+          options: {
+            redirectTo: `${window.location.origin}/api/auth/callback?next=/packs`,
+          },
+        });
+        return;
+      }
+
+      if (voting || hasVoted === null) return;
+
+      setVoting(true);
+      const newVoted = !hasVoted;
+      const newCount = upvoteCount + (newVoted ? 1 : -1);
+      setHasVoted(newVoted);
+      setUpvoteCount(newCount);
+
+      try {
+        if (newVoted) {
+          await supabase
+            .from("votes")
+            .insert({ pack_name: pack.name, user_id: session.user.id });
+        } else {
+          await supabase
+            .from("votes")
+            .delete()
+            .eq("pack_name", pack.name)
+            .eq("user_id", session.user.id);
+        }
+      } catch {
+        // Roll back optimistic update on failure
+        setHasVoted(!newVoted);
+        setUpvoteCount(upvoteCount);
+      } finally {
+        setVoting(false);
+      }
+    },
+    [session, voting, hasVoted, upvoteCount, pack.name],
+  );
+
+  const title = !session
+    ? "Sign in with GitHub to vote"
+    : hasVoted
+      ? "Remove vote"
+      : "Upvote";
+
+  return (
+    <button
+      onClick={handleVote}
+      disabled={voting}
+      title={title}
+      className={`flex items-center gap-1 font-mono text-xs transition-colors disabled:opacity-50 ${
+        hasVoted ? "text-gold" : "text-text-dim hover:text-gold"
+      }`}
+    >
+      <span>{hasVoted ? "▲" : "△"}</span>
+      {upvoteCount > 0 && <span>{upvoteCount}</span>}
+    </button>
   );
 }
 
@@ -150,7 +246,7 @@ export function PackCard({ pack }: { pack: PackMeta }) {
           <div className="w-7 h-7" />
         )}
 
-        {/* Stats */}
+        {/* Stats + upvote */}
         <div className="font-mono text-xs text-text-dim flex items-center gap-1.5">
           <span title={`${pack.totalSoundCount} sounds`}>
             ♫ {pack.totalSoundCount}
@@ -163,6 +259,8 @@ export function PackCard({ pack }: { pack: PackMeta }) {
               <DateDisplay pack={pack} />
             </>
           )}
+          <span className="opacity-40">&middot;</span>
+          <UpvoteButton pack={pack} />
         </div>
       </div>
     </Link>

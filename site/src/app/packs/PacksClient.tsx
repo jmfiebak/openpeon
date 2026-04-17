@@ -26,9 +26,11 @@ type SortKey =
   | "sounds-asc"
   | "date-desc"
   | "date-asc"
-  | "updated-desc";
+  | "updated-desc"
+  | "popular";
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: "popular", label: "Most Popular" },
   { value: "name-asc", label: "A → Z" },
   { value: "name-desc", label: "Z → A" },
   { value: "sounds-desc", label: "Most sounds" },
@@ -74,6 +76,19 @@ function sortPacks(packs: PackMeta[], key: SortKey) {
         if (!db) return -1;
         return db.localeCompare(da);
       });
+    case "popular": {
+      const TIER_WEIGHT: Record<string, number> = {
+        official: 3,
+        verified: 2,
+        community: 1,
+      };
+      return sorted.sort((a, b) => {
+        const tierDiff =
+          (TIER_WEIGHT[b.trustTier] ?? 0) - (TIER_WEIGHT[a.trustTier] ?? 0);
+        if (tierDiff !== 0) return tierDiff;
+        return (b.upvotes ?? 0) - (a.upvotes ?? 0);
+      });
+    }
     default:
       return sorted;
   }

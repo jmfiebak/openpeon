@@ -1,5 +1,6 @@
 import type { PackMeta } from "./types";
 import { FRANCHISE_MAP, LANGUAGE_LABELS, REGISTRY_TAG } from "./constants";
+import { createSupabaseServerClient } from "./supabase";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -153,6 +154,23 @@ function processManifest(manifest: Manifest, opts: ProcessOpts): PackMeta {
   };
 }
 
+// ── Vote counts ─────────────────────────────────────────────────────────────
+
+async function fetchVoteCounts(): Promise<Map<string, number>> {
+  const supabase = createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("vote_counts")
+    .select("pack_name, vote_count");
+
+  if (error || !data) return new Map();
+  return new Map(
+    (data as { pack_name: string; vote_count: number }[]).map((row) => [
+      row.pack_name,
+      row.vote_count,
+    ]),
+  );
+}
+
 // ── Data fetcher ────────────────────────────────────────────────────────────
 
 export async function fetchAllPacks(): Promise<PackMeta[]> {
@@ -199,5 +217,18 @@ export async function fetchAllPacks(): Promise<PackMeta[]> {
   }
 
   packs.sort((a, b) => a.name.localeCompare(b.name));
+
+  try {
+    const voteCounts = await fetchVoteCounts();
+    for (const pack of packs) {
+      pack.upvotes = voteCounts.get(pack.name) ?? 0;
+    }
+  } catch {
+    // Non-fatal: vote counts are a nice-to-have, don't break the page
+    for (const pack of packs) {
+      pack.upvotes = 0;
+    }
+  }
+
   return packs;
 }
